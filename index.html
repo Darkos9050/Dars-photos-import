@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DAR Mint • Coin Batch Verification & Upload</title>
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Optional jsQR fallback for browsers without native BarcodeDetector; app works offline without it -->
+  <script defer src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <script defer src="coin-utils.js"></script>
+  <script defer src="coin-analyzer.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <span>⚖</span>
+        </div>
+        <div>
+          <h1>DAR Mint <span class="brand-ar">دار السكة</span></h1>
+          <p class="subtitle">Gold &amp; Silver Coin Photo Ordering &amp; Pre-Upload Verification</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-clear-all" class="btn btn-ghost" type="button" disabled>Clear Batch</button>
+        <button id="btn-verify-all" class="btn btn-outline" type="button" disabled>Verify All Complete</button>
+        <button id="btn-upload" class="btn btn-gold" type="button" disabled>
+          Review &amp; Upload (<span id="ready-count">0</span>)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Batch settings & drop zone -->
+    <section class="panel setup-panel">
+      <div class="settings-row">
+        <div class="field">
+          <label for="serial-prefix">Coin ID Prefix</label>
+          <input id="serial-prefix" type="text" value="SC26-" placeholder="e.g. SC26-" />
+        </div>
+        <div class="field">
+          <label for="start-number">Starting Number</label>
+          <input id="start-number" type="number" min="1" value="1" />
+        </div>
+        <div class="field">
+          <label for="pad-digits">Number Digits</label>
+          <input id="pad-digits" type="number" min="1" max="8" value="4" />
+        </div>
+        <div class="field">
+          <label for="pairing-mode">Pairing Mode</label>
+          <select id="pairing-mode">
+            <option value="auto" selected>Auto (Detect Front &amp; Back)</option>
+            <option value="alternating">Strict Alternating (Front, Back)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="compression-mode">Upload Compression</label>
+          <select id="compression-mode">
+            <option value="auto" selected>Auto (Only if &gt; 1.2 MB, WebP)</option>
+            <option value="high">High Detail (Max 2560px, 0.90 WebP)</option>
+            <option value="jpeg">Compatible JPEG (Only if &gt; 1.2 MB)</option>
+            <option value="original">Original (No compression)</option>
+          </select>
+        </div>
+        <div class="field field-wide">
+          <label for="upload-endpoint">Backend Upload Endpoint (optional)</label>
+          <input id="upload-endpoint" type="url" placeholder="https://your-company-site.com/api/coins/batch-upload" />
+        </div>
+      </div>
+
+      <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop coin photos or click to select">
+        <input id="file-input" type="file" accept="image/*" multiple hidden />
+        <input id="folder-input" type="file" accept="image/*" webkitdirectory directory multiple hidden />
+        <div class="drop-zone-content">
+          <div class="drop-icon" aria-hidden="true">🪙</div>
+          <h2>Drop all coin photos here in one batch</h2>
+          <p>
+            Photos are automatically sorted from lowest timestamp/filename to highest
+            (e.g. <code>134734</code> &rarr; <code>135957</code>), paired into Front &amp; Back,
+            and prepared for verification before uploading.
+          </p>
+          <div class="drop-buttons">
+            <button id="btn-select-files" class="btn btn-gold" type="button">Select Photos</button>
+            <button id="btn-select-folder" class="btn btn-outline" type="button">Select Folder</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="progress-wrap" class="progress-wrap hidden" aria-live="polite">
+        <div class="progress-meta">
+          <span id="progress-label">Analyzing photos...</span>
+          <span id="progress-pct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-bar" class="progress-bar"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stats & filter bar -->
+    <section id="toolbar" class="toolbar hidden">
+      <div class="stats-group">
+        <div class="stat-pill">
+          <span class="stat-label">Total Photos</span>
+          <strong id="stat-photos">0</strong>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">Coins</span>
+          <strong id="stat-coins">0</strong>
+        </div>
+        <div class="stat-pill stat-ok">
+          <span class="stat-label">Verified</span>
+          <strong id="stat-verified">0</strong>
+        </div>
+        <div class="stat-pill stat-warn">
+          <span class="stat-label">Needs Review</span>
+          <strong id="stat-warnings">0</strong>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <button class="filter-btn active" data-filter="all" type="button">All</button>
+        <button class="filter-btn" data-filter="warnings" type="button">Needs Review</button>
+        <button class="filter-btn" data-filter="verified" type="button">Verified</button>
+        <button id="btn-re-pair" class="btn btn-ghost btn-sm" type="button" title="Re-run chronological pairing">
+          Re-order by Time
+        </button>
+      </div>
+    </section>
+
+    <!-- Unassigned / Orphan photo tray -->
+    <section id="tray-section" class="panel tray-panel hidden">
+      <div class="tray-header">
+        <div>
+          <h3>Unassigned Photos Tray (<span id="tray-count">0</span>)</h3>
+          <p>Drag or click <strong>Assign</strong> to place any unassigned photo into a coin's Front or Back slot.</p>
+        </div>
+      </div>
+      <div id="tray-list" class="tray-list"></div>
+    </section>
+
+    <!-- Coin verification list -->
+    <section id="coins-grid" class="coins-grid" aria-live="polite"></section>
+  </main>
+
+  <!-- Full-size image lightbox -->
+  <div id="lightbox" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+    <div class="modal-backdrop" data-close="lightbox"></div>
+    <div class="modal-card modal-lightbox">
+      <div class="modal-header">
+        <div>
+          <h3 id="lightbox-title">Photo Preview</h3>
+          <p id="lightbox-meta" class="muted"></p>
+        </div>
+        <div class="lightbox-controls">
+          <button id="lightbox-rotate" class="btn btn-outline btn-sm" type="button">Rotate 90°</button>
+          <button class="btn btn-ghost btn-sm" data-close="lightbox" type="button">Close ✕</button>
+        </div>
+      </div>
+      <div class="lightbox-body">
+        <img id="lightbox-img" alt="Zoomed coin photo" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Pre-upload confirmation & export modal -->
+  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+    <div class="modal-backdrop" data-close="upload-modal"></div>
+    <div class="modal-card modal-upload">
+      <div class="modal-header">
+        <div>
+          <h3 id="upload-modal-title">Final Pre-Upload Verification</h3>
+          <p class="muted">Confirm the coin IDs and paired files before uploading or exporting.</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" data-close="upload-modal" type="button">Close ✕</button>
+      </div>
+
+      <div id="upload-warnings-banner" class="alert-banner hidden"></div>
+      <div id="upload-size-summary" class="upload-size-summary hidden"></div>
+
+      <div class="upload-table-wrap">
+        <table class="upload-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Coin ID</th>
+              <th>Front File (Renamed)</th>
+              <th>Back File (Renamed)</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="upload-summary-body"></tbody>
+        </table>
+      </div>
+
+      <div id="upload-status-log" class="upload-status hidden"></div>
+
+      <div class="modal-footer">
+        <button id="btn-download-zip" class="btn btn-outline" type="button">
+          Download Organized ZIP + JSON
+        </button>
+        <button id="btn-confirm-upload" class="btn btn-gold" type="button">
+          Upload Batch Now
+        </button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
